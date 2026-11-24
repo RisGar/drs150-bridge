@@ -85,6 +85,15 @@ entry point, memory services, notification capture; the exported globals `shim_r
 and re-signs the copy ad-hoc. The image data still arrives through the normal
 `DAT_IMAGEMEMXFER` call — the shim is only needed for the notification channel.
 
+The repointed path has to be the **exact same file** the engine loads (`DRS150_SHIM`, resolved
+through symlinks): dyld identifies images by real path, so a rebuilt package plus a driver copy that
+still imports an older `libdsmshim2.dylib` gives the process *two* copies of the shim, each with its
+own `shim_ready`. The driver then sets the flag of one copy and the engine polls the other — the
+feeder runs, every sheet is scanned, and no page is ever delivered (`shim loaded: &shim_ready=` in
+`shim.log` versus `ready_flag=` in `scan-engine.log` names the two addresses). Hence
+`provision_driver()` keys the cached copy on the shim path it baked in, not just on the system
+driver's timestamp.
+
 ## 5. The transfer sequence that finally worked
 
 ```c

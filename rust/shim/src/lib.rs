@@ -53,7 +53,16 @@ pub struct TwEntrypoint {
     pub dsm_mem_unlock: *mut c_void,
 }
 
+/// The engine forwards `DRS150_LOG_DIR` (the XDG state dir) so every log lands in one place; a
+/// manual run without it falls back to the old `~/Library/Logs` path.
 fn log_path() -> PathBuf {
+    if let Ok(dir) = std::env::var("DRS150_LOG_DIR") {
+        if !dir.is_empty() {
+            let dir = PathBuf::from(dir);
+            let _ = fs::create_dir_all(&dir);
+            return dir.join("shim.log");
+        }
+    }
     let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
     let dir = PathBuf::from(home).join("Library/Logs/DRS150Bridge");
     let _ = fs::create_dir_all(&dir);
@@ -63,12 +72,24 @@ fn log_path() -> PathBuf {
 fn log_file() -> &'static Option<Mutex<File>> {
     static LOG: OnceLock<Option<Mutex<File>>> = OnceLock::new();
     LOG.get_or_init(|| {
-        OpenOptions::new()
+        let file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(log_path())
             .ok()
-            .map(Mutex::new)
+            .map(Mutex::new);
+        /* One line per loaded copy of the dylib: the address must match the engine's `ready_flag=`.
+        If it does not, the driver and the engine are talking to two different images and no
+        XFERREADY will ever be seen (that is what a stale repatched driver looks like). */
+        if let Some(f) = &file {
+            if let Ok(mut f) = f.lock() {
+                let _ = writeln!(f, "shim loaded: &shim_ready={:p}", unsafe {
+                    addr_of!(shim_ready)
+                });
+                let _ = f.flush();
+            }
+        }
+        file
     })
 }
 

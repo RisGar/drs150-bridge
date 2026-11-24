@@ -1,7 +1,6 @@
 # DR-S150 eSCL Bridge
 
-Use a **Canon imageFORMULA DR-S150** (USB) with macOS **Image Capture** — no CaptureOnTouch UI,
-no vendor scanning app.
+Use a **Canon imageFORMULA DR-S150** (USB) on macOS with any scanning app, such as NAPS2 or Image Capture.
 
 macOS no longer lets Image Capture talk to TWAIN scanners, and Canon's macOS driver is TWAIN-only.
 This project bridges the gap: a small daemon advertises a virtual **eSCL / AirScan** scanner over
@@ -37,15 +36,10 @@ Image Capture / Preview / NAPS2        this project                    hardware
 | Nix (flakes)             | builds everything: Rust via rust-overlay (with the `x86_64-apple-darwin` std), engine via clang |
 | Canon scanner            | connected over **USB**, scanner panel set to USB connection mode                                |
 
-> The scanner only honours one interface at a time. If its panel is set to wired LAN or Wi-Fi,
-> USB commands are ignored and scans will fail.
-
 ## Build
 
 ```sh
 nix build .#default          # -> result/bin/{escl-server,drs150scan} + result/lib/libdsmshim2.dylib
-nix develop                  # dev shell: Rust (aarch64 + x86_64-darwin std), clang, jq, curl
-nix run                      # run the server straight from the flake
 ```
 
 Three derivations, no host toolchain and no `rustup`:
@@ -185,9 +179,8 @@ Scratch: `$XDG_DATA_HOME/drs150-bridge/spool/`.
 | Scanner not listed in Image Capture                             | Service not running (`launchctl print gui/$(id -u)/drs150-bridge`), or Bonjour not registered (`dns-sd -B _uscan._tcp`). Check `$XDG_STATE_HOME/drs150-bridge/server.log`. |
 | `ApTWAIN source manager not found`                              | CaptureOnTouch was removed — reinstall it from Canon.                                                                                                                      |
 | Scans are black/blank                                           | Load the ADF with the printed side facing the correct direction; check `page-<n>.raw` in the spool dir.                                                                    |
-
-**Paper warning:** every scan request starts a real pass over the ADF, and the scanner's panel
-page counter is cumulative. Test with a single sheet.
+| Feeder runs, pages come out, client gets no image               | The driver and the engine loaded **different** `libdsmshim2.dylib` copies, so the `shim_ready` flag they share never flips: `shim loaded: &shim_ready=` in `shim.log` must match `ready_flag=` in `scan-engine.log`. The server re-patches its driver copy whenever the shim path changes; delete `$XDG_DATA_HOME/drs150-bridge/driver/` to force it. |
+| `FATAL: shim not loaded` in `scan-engine.log`                   | `drs150scan` could not load `libdsmshim2.dylib` (no `DRS150_SHIM`, and no `../lib/libdsmshim2.dylib` next to the binary). Run the server from the package, not a bare engine binary. |
 
 ## Limitations
 
@@ -223,7 +216,3 @@ docs/REVERSE-ENGINEERING.md   how the driver/DSM protocols were worked out
 
 Not affiliated with Canon. It uses Canon's own driver and CaptureOnTouch framework already present
 on your machine; it does not redistribute them. Use at your own risk.
-
-## License
-
-EUPL-1.2 — see [LICENSE](LICENSE).

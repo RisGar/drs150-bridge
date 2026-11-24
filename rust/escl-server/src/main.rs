@@ -126,16 +126,25 @@ fn engine_path() -> PathBuf {
 
 /// The shim the patched driver imports `DSM_Entry` from (ships in the package's `lib/`).
 fn shim_path() -> PathBuf {
-    if let Ok(p) = std::env::var("ESCL_SHIM") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
-    }
-    exe_dir()
-        .parent()
-        .map(|prefix| prefix.join("lib/libdsmshim2.dylib"))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| PathBuf::from("libdsmshim2.dylib"))
+    let candidate = match std::env::var("ESCL_SHIM") {
+        Ok(p) if !p.is_empty() => PathBuf::from(p),
+        _ => exe_dir()
+            .parent()
+            .map(|prefix| prefix.join("lib/libdsmshim2.dylib"))
+            .unwrap_or_else(|| PathBuf::from("libdsmshim2.dylib")),
+    };
+    fs::canonicalize(&candidate).unwrap_or(candidate)
+}
+
+fn shim_marker() -> PathBuf {
+    data_dir().join("driver/.shim")
+}
+
+fn baked_shim() -> Option<PathBuf> {
+    fs::read_to_string(shim_marker())
+        .ok()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| !p.as_os_str().is_empty())
 }
 
 // ---------------------------------------------------------------- logging
@@ -337,6 +346,24 @@ fn device_present() -> bool {
     present
 }
 
+/// Is our repatched copy still good? It has to postdate the system driver *and* point at the shim
+/// this build ships — the second half is what a rebuild changes, and it is the one that fails
+/// silently (feeder runs, driver scans, `shim_ready` of the other copy stays 0).
+fn driver_stale(
+    ours: Option<SystemTime>,
+    theirs: Option<SystemTime>,
+    baked: Option<&Path>,
+    shim: &Path,
+) -> bool {
+    if baked != Some(shim) {
+        return true;
+    }
+    match (ours, theirs) {
+        (Some(ours), Some(theirs)) => ours < theirs,
+        _ => true,
+    }
+}
+
 /// Copy Canon's driver into the XDG data dir and repoint its `DSM_Entry` import at our shim, so
 /// the system installation is never modified and the service works from a read-only store.
 fn provision_driver() -> Option<PathBuf> {
@@ -347,11 +374,19 @@ fn provision_driver() -> Option<PathBuf> {
         logln!("driver: not installed at {}", system.display());
         return None;
     }
+    let shim = shim_path();
+    if !shim.is_file() {
+        logln!("driver: shim missing at {}", shim.display());
+        return None;
+    }
     let mtime = |p: &Path| fs::metadata(p).ok().and_then(|m| m.modified().ok());
-    let stale = match (mtime(&exe), mtime(&system.join("Contents/MacOS/DRS150"))) {
-        (Some(ours), Some(theirs)) => ours < theirs,
-        _ => true,
-    };
+    let baked = baked_shim();
+    let stale = driver_stale(
+        mtime(&exe),
+        mtime(&system.join("Contents/MacOS/DRS150")),
+        baked.as_deref(),
+        &shim,
+    );
     if stale {
         if let Some(parent) = bundle.parent() {
             let _ = fs::create_dir_all(parent);
@@ -364,7 +399,6 @@ fn provision_driver() -> Option<PathBuf> {
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
-        let shim = shim_path();
         let repointed = copied
             && Command::new("/usr/bin/install_name_tool")
                 .arg("-change")
@@ -380,8 +414,10 @@ fn provision_driver() -> Option<PathBuf> {
             .status();
         if !repointed {
             logln!("driver: failed to prepare {}", bundle.display());
+            let _ = fs::remove_file(shim_marker());
             return None;
         }
+        let _ = fs::write(shim_marker(), format!("{}\n", shim.display()));
         logln!(
             "driver: prepared {} -> {}",
             bundle.display(),
@@ -969,7 +1005,7 @@ fn main() {
         }
     };
     for request in server.incoming_requests() {
-        // the scan work blocks for a whole ADF pass, so it must never run on the accept loop
+        // the scan work blocks for a whole ADF pass, so it must nwie mit Ingrid abgesprochenever run on the accept loop
         thread::spawn(move || handle(request));
     }
 }
@@ -1019,5 +1055,24 @@ mod tests {
         };
         let jpg = page_jpeg(&colour, 3).expect("colour page encodes");
         assert!(fs::metadata(&jpg).unwrap().len() > 0);
+    }
+
+    #[test]
+    fn driver_copy_is_reused_only_for_the_same_shim() {
+        let shim = Path::new("/nix/store/aaa-dsmshim-0.1.0/lib/libdsmshim2.dylib");
+        let old_shim = Path::new("/nix/store/bbb-dsmshim-0.3.0/lib/libdsmshim2.dylib");
+        let older = UNIX_EPOCH;
+        let newer = UNIX_EPOCH + Duration::from_secs(60);
+
+        // fresh copy, same shim: reuse
+        assert!(!driver_stale(Some(newer), Some(older), Some(shim), shim));
+        // system driver reinstalled after we copied: re-patch
+        assert!(driver_stale(Some(older), Some(newer), Some(shim), shim));
+        // no marker (or never patched): re-patch
+        assert!(driver_stale(Some(newer), Some(older), None, shim));
+        // a rebuild moved the shim to a new store path: re-patch even though mtimes look fine
+        assert!(driver_stale(Some(newer), Some(older), Some(old_shim), shim));
+        // missing mtimes: re-patch
+        assert!(driver_stale(None, None, Some(shim), shim));
     }
 }
