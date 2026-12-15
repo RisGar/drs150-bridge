@@ -457,11 +457,12 @@ int main(int argc, char **argv) {
     }
     L("ApTWAIN=%p", (void *)F);
 
-    /* Our minimal source manager that forwards the driver's notifications. It has to be the *same*
-       image the patched driver imports, or the driver flips one copy's `shim_ready` while we poll
-       another copy's and every page is scanned into the void. The server passes DRS150_SHIM; the
-       fallbacks cover a manual run from the Nix package, where the dylib sits in `<prefix>/lib`
-       next to `bin/drs150scan`. */
+    /* Our minimal source manager that forwards the driver's notifications. It
+       has to be the *same* image the patched driver imports, or the driver
+       flips one copy's `shim_ready` while we poll another copy's and every page
+       is scanned into the void. The server passes DRS150_SHIM; the fallbacks
+       cover a manual run from the Nix package, where the dylib sits in
+       `<prefix>/lib` next to `bin/drs150scan`. */
     NSString *shimPath = envString("DRS150_SHIM");
     if (!shimPath) {
       NSArray *candidates = @[
@@ -483,8 +484,9 @@ int main(int argc, char **argv) {
     L("shim path=%s handle=%p ready_flag=%p",
       shimPath ? [shimPath UTF8String] : "(not found)", sh, (void *)shim_ready);
     if (!shim_ready) {
-      /* Deaf: ENABLEDS would start the feeder and the driver would scan page after page that
-         nobody collects, then we would abort mid-transfer. Say so and leave the scanner alone. */
+      /* Deaf: ENABLEDS would start the feeder and the driver would scan page
+         after page that nobody collects, then we would abort mid-transfer. Say
+         so and leave the scanner alone. */
       L("FATAL: shim not loaded — cannot receive XFERREADY (set DRS150_SHIM)");
       if (!probe)
         writeMeta(1); /* let the server fail fast instead of waiting */
