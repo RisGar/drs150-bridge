@@ -29,17 +29,15 @@
           )
         );
 
-      # Canon's driver is x86_64-only and runs under Rosetta, so the engine and the shim it loads must be x86_64 while the server stays native
       mkRust =
         pkgs:
         pkgs.rust-bin.stable.latest.default.override {
+          # Canon's driver is x86_64-only
           targets = [ "x86_64-apple-darwin" ];
         };
 
     in
     {
-      # The derivations are plain `pkgs.callPackage` calls on the repo-root ./default.nix; the flake
-      # only supplies what that file cannot take from nixpkgs: the x86_64-capable rustPlatform.
       packages = forAllSystems (
         pkgs:
         let
@@ -48,8 +46,6 @@
             cargo = rust;
             rustc = rust;
           };
-          # callPackage also hands back `override`/`overrideDerivation`, which are not derivations
-          # and so are not allowed in a flake's `packages`; pick the four outputs explicitly.
           bridge = pkgs.callPackage ./. {
             inherit rustPlatform;
           };
@@ -64,8 +60,10 @@
         }
       );
 
-      # home-manager: `services.drs150-bridge.enable = true;`
-      homeModules.default = self.homeModules.drs150-bridge;
+      homeModules = {
+        drs150-bridge = import ./nix/module.nix;
+        default = self.homeModules.drs150-bridge;
+      };
 
       devShells = forAllSystems (
         pkgs:
