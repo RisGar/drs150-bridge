@@ -1,3 +1,6 @@
+> Warning: Mostly vibecoded and fit to my specific use-case, so don't expect this to be usable
+> This is just FOSS because I believe all software should be, especially if AI was used
+
 # DR-S150 eSCL Bridge
 
 [![built with nix](https://builtwithnix.org/badge.svg)](https://builtwithnix.org)
